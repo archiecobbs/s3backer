@@ -1098,7 +1098,7 @@ again:
             // Record dirty disk cache entry
             if (config->cache_file != NULL) {
                 if ((r = s3b_dcache_record_block(priv->dcache, entry->u.dslot, entry->block_num, NULL)) != 0)
-                    (*config->log)(LOG_ERR, "can't dirty cached block %u! %s", block_num,  strerror(r));
+                    (*config->log)(LOG_ERR, "can't record dirty cached block %u! %s", block_num, strerror(r));
             }
 
             // Change from CLEAN to DIRTY
@@ -1185,7 +1185,7 @@ again:
     // Record dirty disk cache entry
     if (config->cache_file != NULL) {
         if ((r = s3b_dcache_record_block(priv->dcache, entry->u.dslot, entry->block_num, NULL)) != 0)
-            (*config->log)(LOG_ERR, "can't dirty cached block %u! %s", block_num,  strerror(r));
+            (*config->log)(LOG_ERR, "can't record dirty cached block %u! %s", block_num, strerror(r));
     }
 
     // Wake up a worker thread to go write it
