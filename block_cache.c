@@ -217,6 +217,7 @@ static double block_cache_dirty_ratio(struct block_cache_private *priv);
 static void block_cache_worker_wait(struct block_cache_private *priv, struct cache_entry *entry);
 static int block_cache_cond_timedwait(struct block_cache_private *priv, pthread_cond_t *cond, uint64_t wake_time_millis);
 static struct list_head *block_cache_cleans_list(struct block_cache_private *priv, s3b_block_t block_num);
+static void block_cache_touch_clean(struct block_cache_private *priv, struct cache_entry *entry);
 static int block_cache_high_prio(struct block_cache_conf *conf, s3b_block_t block_num);
 static uint32_t block_cache_get_time(struct block_cache_private *priv);
 static uint64_t block_cache_get_time_millis(void);
@@ -884,9 +885,7 @@ again:
             // Now go read/verify the data
             goto read;
         case CLEAN:         // Update timestamp and move to the end of the list to maintain LRU ordering
-            TAILQ_REMOVE(cleans_list, entry, link);
-            TAILQ_INSERT_TAIL(cleans_list, entry, link);
-            entry->timeout = block_cache_get_time(priv) + priv->clean_timeout;
+            block_cache_touch_clean(priv, entry);
             // FALLTHROUGH
         case DIRTY:         // Copy the cached data
         case WRITING:
@@ -1588,6 +1587,22 @@ static struct list_head *
 block_cache_cleans_list(struct block_cache_private *const priv, s3b_block_t block_num)
 {
     return block_cache_high_prio(priv->config, block_num) ? &priv->hi_cleans : &priv->lo_cleans;
+}
+
+/*
+ * Update a CLEAN entry's timestamp and move it to the end of its list to maintain LRU ordering.
+ *
+ * This assumes the mutex is held.
+ */
+static void
+block_cache_touch_clean(struct block_cache_private *priv, struct cache_entry *entry)
+{
+    struct list_head *const cleans_list = block_cache_cleans_list(priv, entry->block_num);
+
+    assert(ENTRY_GET_STATE(entry) == CLEAN);
+    TAILQ_REMOVE(cleans_list, entry, link);
+    TAILQ_INSERT_TAIL(cleans_list, entry, link);
+    entry->timeout = block_cache_get_time(priv) + priv->clean_timeout;
 }
 
 /*
