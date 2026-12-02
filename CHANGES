@@ -1,5 +1,6 @@
 Version Next
 
+    - Fix bug when truncating cache file at startup (#257)
     - Add an extra zero cache when block cache in use (#240)
     - Perform read-ahead in parallel when possible (#248)
     - Flush dirty block early to make space if needed (#250)
