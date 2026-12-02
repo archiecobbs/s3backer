@@ -211,6 +211,10 @@ block_part_write_block_part(struct s3backer_store *s3b, struct block_part *const
     if ((r = (*s3b->read_block)(s3b, edge->block, buf, NULL, NULL, 0)) != 0)
         goto done;
 
+    // If the block is not going to change, skip the unnecessary writeback
+    if (memcmp(buf + edge->offset, data, edge->length) == 0)
+        goto done;
+
     // Write in supplied fragment
     memcpy(buf + edge->offset, data, edge->length);
 
