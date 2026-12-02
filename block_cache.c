@@ -1194,7 +1194,11 @@ success:
     // If doing synchronous writes, wait for write to complete
     if (config->synchronous) {
         while (1) {
-            int state;
+            const int state = ENTRY_GET_STATE(entry);
+
+            // See if entry is clean yet
+            if (state == CLEAN || state == CLEAN2 || state == READING || state == READING2)
+                break;
 
             // Wait for notification
             pthread_cond_wait(&priv->write_complete, &priv->mutex);
@@ -1204,15 +1208,7 @@ success:
 
             // Find cache entry
             if ((entry = s3b_hash_get(priv->hashtable, block_num)) == NULL)
-                break;
-
-            // See if it is now clean
-            state = ENTRY_GET_STATE(entry);
-            if (state == CLEAN || state == CLEAN2 || state == READING || state == READING2)
-                break;
-
-            // Not written yet, go back to sleep
-            continue;
+                break;          // must have already been written and evicted
         }
     }
     r = 0;
