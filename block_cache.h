@@ -63,6 +63,7 @@ struct block_cache_stats {
     u_int               read_misses;
     u_int               write_hits;
     u_int               write_misses;
+    u_int               write_unchanged;
     u_int               verified;
     u_int               mismatch;
     u_int               out_of_memory_errors;

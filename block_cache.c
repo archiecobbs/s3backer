@@ -224,6 +224,10 @@ static uint64_t block_cache_get_time_millis(void);
 static int block_cache_read_data(struct block_cache_private *priv, struct cache_entry *entry, void *dest, u_int off, u_int len);
 static int block_cache_write_data(struct block_cache_private *priv, struct cache_entry *entry, const void *src, u_int off,
   u_int len);
+static int block_cache_redundant_write(struct block_cache_private *priv, struct cache_entry *entry, const void *src,
+  u_int off, u_int len);
+static int block_cache_compare_data(struct block_cache_private *priv, struct cache_entry *entry, const void *src,
+  u_int off, u_int len);
 
 // Invariants checking
 #ifndef NDEBUG
@@ -1076,8 +1080,9 @@ again:
 
     // Find cache entry
     if ((entry = s3b_hash_get(priv->hashtable, block_num)) != NULL) {
+        const int entry_state = ENTRY_GET_STATE(entry);
         assert(entry->block_num == block_num);
-        switch (ENTRY_GET_STATE(entry)) {
+        switch (entry_state) {
         case READING:               // wait for entry to leave READING
         case READING2:
             pthread_cond_wait(&priv->end_reading, &priv->mutex);
@@ -1085,7 +1090,22 @@ again:
         case CLEAN2:                // convert to CLEAN, then proceed
             entry = block_cache_verified(priv, entry);
             // FALLTHROUGH
-        case CLEAN:                // update data, move to state DIRTY
+        case CLEAN:                // update data, move to state DIRTY (unless the data is unchanged)
+
+            /*
+             * If this write leaves the block's contents exactly as they are, there is nothing new to
+             * upload, so the block stays CLEAN. The common case is a discard (src == NULL) whose range
+             * starts or ends inside a block: the partly covered block at each end usually holds zeros
+             * there already, and a filesystem trim discards the same free ranges again every time it
+             * runs. Only a block that was CLEAN on arrival qualifies. CLEAN2 data has not been verified
+             * against the underlying store yet, and verifying it here would make this write wait for
+             * the network, so a CLEAN2 block is written as before.
+             */
+            if (entry_state == CLEAN && block_cache_redundant_write(priv, entry, src, off, len)) {
+                block_cache_touch_clean(priv, entry);
+                priv->stats.write_unchanged++;
+                break;
+            }
 
             // If there are too many dirty blocks, we have to wait
             if (config->max_dirty != 0 && priv->num_dirties >= config->max_dirty) {
@@ -1114,13 +1134,13 @@ again:
             if ((r = block_cache_write_data(priv, entry, src, off, len)) != 0)
                 (*config->log)(LOG_ERR, "error updating dirty block! %s", strerror(r));
             entry->dirty = 1;
-            if (!partial_miss)
-                priv->stats.write_hits++;
             break;
         default:
             assert(0);
             break;
         }
+        if (!partial_miss)
+            priv->stats.write_hits++;
         goto success;
     }
 
@@ -1191,7 +1211,7 @@ again:
     pthread_cond_signal(&priv->worker_work);
 
 success:
-    // If doing synchronous writes, wait for write to complete
+    // If doing synchronous writes, wait for any write to complete
     if (config->synchronous) {
         while (1) {
             const int state = ENTRY_GET_STATE(entry);
@@ -1729,6 +1749,64 @@ block_cache_dirty_ratio(struct block_cache_private *priv)
     struct block_cache_conf *const config = priv->config;
 
     return (double)priv->num_dirties / (double)config->cache_size;
+}
+
+/*
+ * Determine whether the specified write would not change the blocks content and therefore is redundant.
+ * Returns 1 if redundant, 0 if not redundant or it can't be determined due to errors.
+ *
+ * This assumes the mutex is held.
+ */
+static int
+block_cache_redundant_write(struct block_cache_private *priv, struct cache_entry *entry, const void *src, u_int off, u_int len)
+{
+    return block_cache_compare_data(priv, entry, src != NULL ? src : zero_block, off, len) == 0;
+}
+
+/*
+ * Compare the data from a cached block to the given bytes.
+ *
+ * Returns zero if identical, otheriwse non-zero if different or it can't be determined due to errors.
+ *
+ * This assumes the mutex is held.
+ */
+static int
+block_cache_compare_data(struct block_cache_private *priv, struct cache_entry *entry, const void *src, u_int off, u_int len)
+{
+    struct block_cache_conf *const config = priv->config;
+    int result = -1;
+    void *buf;
+    int r;
+
+    // Sanity check
+    assert(src != NULL);
+    assert(off <= config->block_size);
+    assert(len <= config->block_size);
+    assert(off + len <= config->block_size);
+
+    // Avoid unnecessary copy in the in-memory case
+    if (config->cache_file == NULL)
+        return memcmp(src, (char *)entry->u.data + off, len);
+
+    // Allocate temporary buffer
+    if ((buf = malloc(len)) == NULL) {
+        (*config->log)(LOG_ERR, "can't allocate compare buffer: %s", strerror(errno));
+        return -1;
+    }
+
+    // Read from the cached block into the temporary buffer
+    if ((r = block_cache_read_data(priv, entry, buf, off, len)) != 0) {
+        (*config->log)(LOG_ERR, "can't read cached block %u to compare: %s", entry->block_num, strerror(r));
+        goto done;
+    }
+
+    // Compare
+    result = memcmp(src, buf, len);
+
+done:
+    // Done
+    free(buf);
+    return result;
 }
 
 #ifndef NDEBUG
