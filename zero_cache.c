@@ -85,7 +85,7 @@ struct zero_cache_private {
     volatile int                stopping;
 
     // Survey info
-    bitmap_t                    *survey_zeros;          // 1 = might still be zero, 0 = might not be zero; NULL if no survey running
+    bitmap_t                    *survey_zeros;          // 1 = might still be zero, 0 = reported non-zero; NULL if no survey running
     uintmax_t                   survey_count;           // number of zero blocks found (so far)
 
     // Survey info when this layer is doing the survey (list_blocks = 1)
@@ -509,28 +509,34 @@ zero_cache_write_block(struct s3backer_store *const s3b, s3b_block_t block_num, 
         src = NULL;
     known_zero = src == NULL;
 
-    // Handle the case where we know this block is zero
+    // Lock mutex
     pthread_mutex_lock(&priv->mutex);
-    if (bitmap_test(priv->zeros, block_num)) {
-        if (known_zero) {                                       // ok, it's still zero -> return immediately
-            priv->stats.write_hits++;
-            CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
-            if (caller_etag != NULL)
-                memcpy(caller_etag, zero_etag, MD5_DIGEST_LENGTH);
-            return 0;
-        }
-        zero_cache_update_block(priv, block_num, 0);            // be conservative and say we are no longer sure
+
+    // Handle the case where we know this block is zero and we're just writing more zeroes -> return immediately
+    if (bitmap_test(priv->zeros, block_num) && known_zero) {
+        priv->stats.write_hits++;
+        CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
+        if (caller_etag != NULL)
+            memcpy(caller_etag, zero_etag, MD5_DIGEST_LENGTH);
+        return 0;
     }
+
+    // Until we finish writing the block, be conservative and say we are not sure whether it's zero
+    zero_cache_update_block(priv, block_num, 0);
+
+    // Unlock mutex
     CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
 
     // Perform the actual write
     if ((r = (*priv->inner->write_block)(priv->inner, block_num, src, caller_etag, check_cancel, check_cancel_arg)) != 0)
         known_zero = 0;                                         // be conservative and say we are no longer sure
 
-    // Update cache
-    pthread_mutex_lock(&priv->mutex);
-    zero_cache_update_block(priv, block_num, known_zero);
-    CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
+    // Update cache if we now know it's really zero
+    if (known_zero) {
+        pthread_mutex_lock(&priv->mutex);
+        zero_cache_update_block(priv, block_num, 1);
+        CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
+    }
 
     // Done
     return r;
@@ -578,16 +584,20 @@ zero_cache_write_block_part(struct s3backer_store *s3b, s3b_block_t block_num, u
     // Check whether data is all zeros
     data_is_zeros = src == NULL || memcmp(src, zero_block, len) == 0;
 
-    // Handle the case where we know this block is zero
+    // Lock mutex
     pthread_mutex_lock(&priv->mutex);
-    if (bitmap_test(priv->zeros, block_num)) {
-        if (data_is_zeros) {                                    // ok, it's still zero -> return immediately
-            priv->stats.write_hits++;
-            CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
-            return 0;
-        }
-        zero_cache_update_block(priv, block_num, 0);            // be conservative and say we are no longer sure
+
+    // Handle the case where we know this block is zero and we're just writing more zeroes -> return immediately
+    if (bitmap_test(priv->zeros, block_num) && data_is_zeros) {
+        priv->stats.write_hits++;
+        CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
+        return 0;
     }
+
+    // Until we finish writing the block, be conservative and say we are not sure whether it's zero
+    zero_cache_update_block(priv, block_num, 0);
+
+    // Unlock mutex
     CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
 
     // Perform the partial write
