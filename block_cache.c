@@ -1093,7 +1093,14 @@ again:
             pthread_cond_wait(&priv->end_reading, &priv->mutex);
             goto again;
         case CLEAN2:                // convert to CLEAN, then proceed
+
+            // If the write is partial, there is still be some unverified data, so must update to CLEAN first
+            if (off != 0 || len != config->block_size)
+                goto fetch_block;
+
+            // We're overwriting the entire block, so unverified data no longer matters; pretend already CLEAN
             entry = block_cache_verified(priv, entry);
+
             // FALLTHROUGH
         case CLEAN:                // update data, move to state DIRTY (unless the data is unchanged)
 
@@ -1125,7 +1132,7 @@ again:
                     (*config->log)(LOG_ERR, "can't record dirty cached block %u! %s", block_num, strerror(r));
             }
 
-            // Change from CLEAN to DIRTY
+            // Change from CLEAN[2] to DIRTY
             TAILQ_REMOVE(cleans_list, entry, link);
             priv->num_cleans--;
             TAILQ_INSERT_TAIL(&priv->dirties, entry, link);
@@ -1149,13 +1156,15 @@ again:
         goto success;
     }
 
+fetch_block:
+
     // Conservatively disqualify any non-zero block as being zero in any ongoing non-zero survey
     if (src != NULL && priv->survey_callback != NULL)
         (*priv->survey_callback)(priv->survey_arg, &block_num, 1);
 
     /*
-     * The block is not in the cache. If we're writing a partial block,
-     * we have to read it into the cache first.
+     * If we're writing a partial block, we have to read it into the cache first.
+     * Here the block is either not in the cache, or CLEAN2 with a partial write.
      */
     if (off != 0 || len != config->block_size) {
         if ((r = block_cache_do_read(priv, block_num, 0, 0, NULL, 0)) != 0)
