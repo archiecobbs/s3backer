@@ -140,6 +140,10 @@ struct cache_entry {
                                                   ((entry)->verify ? READING2 : READING) :      \
                                                   (entry)->dirty ? WRITING2 : WRITING))
 
+// This condition is true when there is a pending read-ahead block to read
+#define READ_AHEAD_PENDING(priv)            ((priv)->seq_count >= (priv)->config->read_ahead_trigger    \
+                                              && (priv)->ra_count < (priv)->config->read_ahead)
+
 // One time unit in milliseconds
 #define TIME_UNIT_MILLIS            64
 
@@ -820,7 +824,7 @@ block_cache_read(struct block_cache_private *const priv, s3b_block_t block_num, 
     priv->seq_last = block_num;
 
     // Wakeup a worker thread to read the next read-ahead block if needed
-    if (priv->seq_count >= config->read_ahead_trigger && priv->ra_count < config->read_ahead)
+    if (READ_AHEAD_PENDING(priv))
         pthread_cond_signal(&priv->worker_work);
 
     // Peform the read
@@ -1411,7 +1415,7 @@ block_cache_worker_main(void *arg)
         if ((entry = TAILQ_FIRST(&priv->dirties)) != NULL && (priv->stopping || adjusted_now >= entry->timeout)) {
 
             // If we are also supposed to do read-ahead, wake up a sibling to handle it
-            if (priv->seq_count >= config->read_ahead_trigger && priv->ra_count < config->read_ahead)
+            if (READ_AHEAD_PENDING(priv))
                 pthread_cond_signal(&priv->worker_work);
 
             // Copy data to our private buffer; it may change while we're writing
@@ -1474,8 +1478,8 @@ block_cache_worker_main(void *arg)
             break;
 
         // See if there is a read-ahead block that needs to be read
-        if (priv->seq_count >= config->read_ahead_trigger && priv->ra_count < config->read_ahead) {
-            while (priv->ra_count < config->read_ahead) {
+        if (READ_AHEAD_PENDING(priv)) {
+            do {
                 s3b_block_t ra_block;
 
                 // We will handle read-ahead for the next read-ahead block; claim it now
@@ -1493,13 +1497,13 @@ block_cache_worker_main(void *arg)
                 }
 
                 // If there is remaining read-ahead to be done, maybe another thread can do it too
-                if (priv->ra_count < config->read_ahead)
+                if (READ_AHEAD_PENDING(priv))
                     pthread_cond_signal(&priv->worker_work);
 
                 // Perform a speculative read of the block so it will get stored in the cache
                 (void)block_cache_do_read(priv, ra_block, 0, 0, NULL, 0);
                 break;
-            }
+            } while (READ_AHEAD_PENDING(priv));
             continue;
         }
 
