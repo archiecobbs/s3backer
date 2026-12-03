@@ -1989,6 +1989,7 @@ validate_config(int parse_only)
     // Copy common stuff into sub-module configs
     set_config_log(&config, config.log);
     config.block_cache.block_size = config.block_size;
+    config.block_cache.num_blocks = config.num_blocks;
     config.http_io.prefix = config.prefix;
     config.http_io.bucket = config.bucket;
     config.http_io.blockHashPrefix = config.blockHashPrefix;

@@ -141,8 +141,9 @@ struct cache_entry {
                                                   (entry)->dirty ? WRITING2 : WRITING))
 
 // This condition is true when there is a pending read-ahead block to read
-#define READ_AHEAD_PENDING(priv)            ((priv)->seq_count >= (priv)->config->read_ahead_trigger    \
-                                              && (priv)->ra_count < (priv)->config->read_ahead)
+#define READ_AHEAD_PENDING(priv)            ((priv)->seq_count >= (priv)->config->read_ahead_trigger                    \
+                                              && (priv)->ra_count < (priv)->config->read_ahead                          \
+                                              && (priv)->seq_last + (priv)->ra_count + 1 < (priv)->config->num_blocks)
 
 // One time unit in milliseconds
 #define TIME_UNIT_MILLIS            64
