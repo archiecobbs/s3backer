@@ -90,6 +90,7 @@ static int s3b_nbd_plugin_pwrite(void *handle, const void *bufp, uint32_t size, 
 static int s3b_nbd_plugin_trim(void *handle, uint32_t size, uint64_t offset, uint32_t flags);
 static int s3b_nbd_plugin_flush(void *handle, uint32_t flags);
 static int s3b_nbd_plugin_can_multi_conn(void *handle);
+static int s3b_nbd_plugin_can_write(void *handle);
 static int s3b_nbd_plugin_can_fua(void *handle);
 static int s3b_nbd_plugin_can_cache(void *handle);
 #if NDBKIT_PLUGIN_HAS_BLOCK_SIZE
@@ -117,7 +118,7 @@ static struct nbdkit_plugin plugin = {
     .config_help=           PLUGIN_HELP,
     .errno_is_preserved=    0,
     .can_multi_conn=        s3b_nbd_plugin_can_multi_conn,
-    .can_write=             NULL,
+    .can_write=             s3b_nbd_plugin_can_write,
     .can_flush=             NULL,
     .can_trim=              NULL,
     .can_zero=              NULL,
@@ -389,6 +390,12 @@ s3b_nbd_plugin_pwrite(void *handle, const void *buf, uint32_t size, uint64_t off
     size_t i;
     int r;
 
+    // Handle read-only flag
+    if (config->fuse_ops.read_only) {
+        nbdkit_set_error(EROFS);
+        return -1;
+    }
+
     // Calculate what bits to write, then write them
     calculate_boundary_info(&info, config->block_size, buf, size, offset);
     if (info.header.length > 0 && (r = block_part_write_block_part(fuse_priv->s3b, fuse_priv->block_part, &info.header)) != 0) {
@@ -427,6 +434,12 @@ s3b_nbd_plugin_trim(void *handle, uint32_t size, uint64_t offset, uint32_t flags
 {
     struct boundary_info info;
     int r;
+
+    // Handle read-only flag
+    if (config->fuse_ops.read_only) {
+        nbdkit_set_error(EROFS);
+        return -1;
+    }
 
     // Calculate what bits to trim, then trim them
     calculate_boundary_info(&info, config->block_size, NULL, size, offset);
@@ -510,6 +523,12 @@ static int
 s3b_nbd_plugin_can_multi_conn(void *handle)
 {
     return 1;
+}
+
+static int
+s3b_nbd_plugin_can_write(void *handle)
+{
+    return !config->fuse_ops.read_only;
 }
 
 #if NDBKIT_PLUGIN_HAS_BLOCK_SIZE

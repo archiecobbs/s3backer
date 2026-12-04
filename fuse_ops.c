@@ -560,6 +560,10 @@ fuse_op_fallocate(const char *path, int mode, off_t offset, off_t len, struct fu
     size_t size = (size_t)len;
     int r;
 
+    // Handle read-only flag
+    if (config->read_only)
+        return -EROFS;
+
     // Handle stats file
     if (fi->fh != 0)
         return -EOPNOTSUPP;
