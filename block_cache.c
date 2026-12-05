@@ -474,7 +474,7 @@ block_cache_set_mount_token(struct s3backer_store *s3b, int32_t *old_valuep, int
         r = s3b_dcache_set_mount_token(priv->dcache, NULL, new_value);
 
     // Done
-    return 0;
+    return r;
 }
 
 static int

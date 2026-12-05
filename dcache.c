@@ -392,7 +392,8 @@ s3b_dcache_set_mount_token(struct s3b_dcache *priv, int32_t *old_valuep, int32_t
             return r;
 
         // Sync to disk
-        s3b_dcache_fsync(priv);
+        if ((r = s3b_dcache_fsync(priv)) != 0)
+            return r;
     }
 
     // Done
@@ -788,7 +789,7 @@ s3b_dcache_fsync(struct s3b_dcache *priv)
         r = errno;
         (*priv->log)(LOG_ERR, "error fsync'ing cache file \"%s\": %s", priv->filename, strerror(r));
     }
-    return 0;
+    return r;
 }
 
 // Internal functions
