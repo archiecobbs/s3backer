@@ -486,7 +486,7 @@ zero_cache_read_block(struct s3backer_store *const s3b, s3b_block_t block_num, v
 
     // Update cache - if read was successful (or EEXIST case)
     if (r == 0 || (expect_etag != NULL && !strict && r == EEXIST && memcmp(expect_etag, zero_etag, MD5_DIGEST_LENGTH) == 0)) {
-        const int zero = block_is_zeros(dest);
+        const int zero = r == EEXIST || block_is_zeros(dest);
         pthread_mutex_lock(&priv->mutex);
         zero_cache_update_block(priv, block_num, zero);
         CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
