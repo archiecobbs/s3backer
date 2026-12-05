@@ -374,6 +374,10 @@ s3b_dcache_set_mount_token(struct s3b_dcache *priv, int32_t *old_valuep, int32_t
 {
     int r;
 
+    // First verify that the file format supports it (this should never happen; caller should have already checked)
+    if (!s3b_dcache_has_mount_token(priv))
+        return ENOTSUP;
+
     // Read old value
     if (old_valuep != NULL) {
         if ((r = s3b_dcache_read(priv, offsetof(struct file_header, mount_token), old_valuep, sizeof(*old_valuep))) != 0)
