@@ -1528,11 +1528,11 @@ block_cache_worker_main(void *arg)
         block_cache_worker_wait(priv, entry);
     }
 
+done:
     // Decrement live worker thread count
     priv->num_threads--;
     pthread_cond_signal(&priv->worker_exit);
 
-done:
     // Done
     CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
     free(buf);
