@@ -736,22 +736,23 @@ block_cache_survey_non_zero(struct s3backer_store *s3b, block_list_func_t *callb
     CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
 
     // Report all blocks inventoried above
-    (*callback)(arg, list.blocks, list.num_blocks);
-    block_list_free(&list);
+    r = (*callback)(arg, list.blocks, list.num_blocks);
 
-    // Invoke lower layer
-    r = (*priv->inner->survey_non_zero)(priv->inner, callback, arg);
+    // If that was successful, invoke lower layer
+    if (r == 0)
+        r = (*priv->inner->survey_non_zero)(priv->inner, callback, arg);
 
     // Lock mutex
     pthread_mutex_lock(&priv->mutex);
 
+done:
     // Finish up
+    block_list_free(&list);
     assert(priv->survey_callback != NULL);
     priv->survey_callback = NULL;
     priv->survey_arg = NULL;
 
-done:
-    // Done
+    // Unlock mutex
     CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
     return r;
 }
