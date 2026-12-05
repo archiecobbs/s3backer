@@ -1064,6 +1064,7 @@ block_cache_write(struct block_cache_private *const priv, s3b_block_t block_num,
     struct list_head *const cleans_list = block_cache_cleans_list(priv, block_num);
     struct cache_entry *entry;
     int partial_miss = 0;
+    int was_clean2;
     int r;
 
     // Sanity check
@@ -1085,21 +1086,21 @@ again:
 
     // Find cache entry
     if ((entry = s3b_hash_get(priv->hashtable, block_num)) != NULL) {
-        const int entry_state = ENTRY_GET_STATE(entry);
         assert(entry->block_num == block_num);
-        switch (entry_state) {
+        was_clean2 = 0;
+        switch (ENTRY_GET_STATE(entry)) {
         case READING:               // wait for entry to leave READING
         case READING2:
             pthread_cond_wait(&priv->end_reading, &priv->mutex);
             goto again;
-        case CLEAN2:                // convert to CLEAN, then proceed
+        case CLEAN2:
 
             // If the write is partial, there is still be some unverified data, so must update to CLEAN first
             if (off != 0 || len != config->block_size)
                 goto fetch_block;
 
-            // We're overwriting the entire block, so unverified data no longer matters; pretend already CLEAN
-            entry = block_cache_verified(priv, entry);
+            // Set flag for the logic below noting that the block was actually CLEAN2
+            was_clean2 = 1;
 
             // FALLTHROUGH
         case CLEAN:                // update data, move to state DIRTY (unless the data is unchanged)
@@ -1113,7 +1114,7 @@ again:
              * against the underlying store yet, and verifying it here would make this write wait for
              * the network, so a CLEAN2 block is written as before.
              */
-            if (entry_state == CLEAN && block_cache_redundant_write(priv, entry, src, off, len)) {
+            if (!was_clean2 && block_cache_redundant_write(priv, entry, src, off, len)) {
                 block_cache_touch_clean(priv, entry);
                 priv->stats.write_unchanged++;
                 break;
@@ -1125,6 +1126,10 @@ again:
                 pthread_cond_wait(&priv->write_complete, &priv->mutex);
                 goto again;
             }
+
+            // We're about to overwrite the entire block and so any unverified data is disappearing. Convert CLEAN2 to CLEAN.
+            if (was_clean2)
+                entry = block_cache_verified(priv, entry);
 
             // Record dirty disk cache entry
             if (config->cache_file != NULL) {
