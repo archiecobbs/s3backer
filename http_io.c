@@ -128,6 +128,9 @@
 // Maximum payload size in bytes to capture for debug
 #define MAX_DEBUG_PAYLOAD_SIZE      100000
 
+// Buffer size for holding a Content-Encoding value
+#define CONTENT_ENCODING_BUFSIZE    128
+
 // PBKDF2 key generation iterations
 #define PBKDF2_ITERATIONS           5000
 
@@ -277,7 +280,7 @@ struct http_io {
     u_int               expect_304;             // a verify request; expect a 304 response
     u_char              etag[MD5_DIGEST_LENGTH];// parsed ETag header (must look like an MD5 hash)
     u_char              hmac[SHA_DIGEST_LENGTH];// parsed "x-amz-meta-s3backer-hmac" header
-    char                content_encoding[32];   // received content encoding
+    char                content_encoding[CONTENT_ENCODING_BUFSIZE];  // received content encoding
     check_cancel_t      *check_cancel;          // write check-for-cancel callback
     void                *check_cancel_arg;      // write check-for-cancel callback argument
 
@@ -1966,7 +1969,7 @@ http_io_write_block(struct s3backer_store *const s3b, s3b_block_t block_num, con
 
     // Set Content-Encoding HTTP header
     if (compressed || encrypted) {
-        char ebuf[128];
+        char ebuf[sizeof(CONTENT_ENCODING_HEADER) + 2 + CONTENT_ENCODING_BUFSIZE];
 
         snvprintf(ebuf, sizeof(ebuf), "%s: ", CONTENT_ENCODING_HEADER);
         if (compressed)
