@@ -526,7 +526,8 @@ http_io_create(struct http_io_conf *config)
         char ivkeybuf[priv->keylen * 2 + 1];
         http_io_prhex(keybuf, priv->key, priv->keylen);
         http_io_prhex(ivkeybuf, priv->ivkey, priv->keylen);
-        (*config->log)(LOG_DEBUG, "ENCRYPTION INIT: cipher=\"%s\" pass=\"%s\" salt=\"%s\" key=0x%s ivkey=0x%s", config->encryption, config->password, saltbuf, keybuf, ivkeybuf);
+        (*config->log)(LOG_DEBUG, "ENCRYPTION INIT: cipher=\"%s\" pass=\"%s\" salt=\"%s\" key=0x%s ivkey=0x%s",
+          config->encryption, config->password, saltbuf, keybuf, ivkeybuf);
     }
 #endif
     }

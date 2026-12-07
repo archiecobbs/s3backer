@@ -2142,7 +2142,8 @@ dump_config(const struct s3b_config *const c)
     (*c->log)(LOG_DEBUG, "%24s: \"%s\"", "mount", c->mount);
     (*c->log)(LOG_DEBUG, "%24s: \"%s\"", "filename", c->fuse_ops.filename);
     (*c->log)(LOG_DEBUG, "%24s: \"%s\"", "stats_filename", c->fuse_ops.stats_filename);
-    (*c->log)(LOG_DEBUG, "%24s: \"%s\"", "stats_mirror_path", c->fuse_ops.stats_mirror_path != NULL ? c->fuse_ops.stats_mirror_path : "");
+    (*c->log)(LOG_DEBUG, "%24s: \"%s\"", "stats_mirror_path",
+      c->fuse_ops.stats_mirror_path != NULL ? c->fuse_ops.stats_mirror_path : "");
     (*c->log)(LOG_DEBUG, "%24s: %ums", "stats_mirror_interval", c->fuse_ops.stats_mirror_interval);
     (*c->log)(LOG_DEBUG, "%24s: %s (%u)", "block_size", c->block_size_str != NULL ? c->block_size_str : "-", c->block_size);
     (*c->log)(LOG_DEBUG, "%24s: %s (%jd)", "file_size", c->file_size_str != NULL ? c->file_size_str : "-", (intmax_t)c->file_size);
