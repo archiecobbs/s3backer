@@ -156,10 +156,10 @@ done:
     assert(block_state != BLOCK_IDLE);
     assert(block_state != BLOCK_WRITING);
     if (block_state == BLOCK_READERS_MAX)                                       // there might be a waiting reader
-        pthread_cond_signal(&priv->wakeup);
+        pthread_cond_broadcast(&priv->wakeup);
     block_state = (u_int8_t)(block_state - 1);                                  // decrement #readers
     if ((priv->block_states[(size_t)edge->block] = block_state) == BLOCK_IDLE)  // there might be a waiting writer
-        pthread_cond_signal(&priv->wakeup);
+        pthread_cond_broadcast(&priv->wakeup);
     pthread_mutex_unlock(&priv->mutex);
 
     // Done
@@ -226,7 +226,7 @@ done:
     pthread_mutex_lock(&priv->mutex);
     assert(priv->block_states[(size_t)edge->block] == BLOCK_WRITING);
     priv->block_states[(size_t)edge->block] = BLOCK_IDLE;                   // release exclusive write lock
-    pthread_cond_signal(&priv->wakeup);                                     // there might be a waiting reader or writer
+    pthread_cond_broadcast(&priv->wakeup);                                  // there might be a waiting reader or writer
     pthread_mutex_unlock(&priv->mutex);
 
     // Done
