@@ -933,6 +933,12 @@ s3b_dcache_resize_file(struct s3b_dcache *priv, const struct file_header *old_he
     }
 
 done:
+    // Copy mount token (if any)
+    if (old_header->mount_token != 0) {
+        if ((r = s3b_dcache_set_mount_token(priv, NULL, old_header->mount_token)) != 0)
+            goto fail;
+    }
+
     // Close the new file
     if (close(new_fd) == -1) {
         (*priv->log)(LOG_ERR, "error closing temporary cache file \"%s\": %s", tempfile, strerror(r));
