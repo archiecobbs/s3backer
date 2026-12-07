@@ -321,7 +321,8 @@ s3b_nbd_plugin_after_fork(void)
         set_config_log(config, s3b_nbd_logger);
 
     // Startup threads etc.
-    fuse_priv = (*fuse_ops->init)(NULL, NULL);
+    if ((fuse_priv = (*fuse_ops->init)(NULL, NULL)) == NULL)
+        return -1;
     return 0;
 }
 
