@@ -204,9 +204,11 @@ struct http_io_private {
     LIST_HEAD(, curl_holder)    curls;
     pthread_mutex_t             mutex;
     bitmap_t                    *non_zero;                      // config->nonzero_bitmap is moved to here
+
+    // IAM credentials thread
     pthread_t                   iam_thread;                     // IAM credentials refresh thread
-    u_char                      iam_thread_alive;               // IAM thread was successfully created
-    u_char                      iam_thread_shutdown;            // Flag to the IAM thread telling it to exit
+    u_char                      iam_thread_alive;               // IAM thread is/should be running
+    pthread_cond_t              iam_shutdown;                   // IAM thread sleeps on this to exit
 
     // Block survey info
     struct http_io_survey       *survey_threads;                // survey threads that are running now, if any
@@ -439,9 +441,10 @@ http_io_create(struct http_io_conf *config)
     priv->config = config;
     if ((r = pthread_mutex_init(&priv->mutex, NULL)) != 0)
         goto fail2;
-    if ((r = pthread_cond_init(&priv->survey_done, NULL)) != 0) {
+    if ((r = pthread_cond_init(&priv->survey_done, NULL)) != 0)
         goto fail3;
-    }
+    if ((r = pthread_cond_init(&priv->iam_shutdown, NULL)) != 0)
+        goto fail4;
     LIST_INIT(&priv->curls);
     s3b->data = priv;
 
@@ -449,17 +452,17 @@ http_io_create(struct http_io_conf *config)
     num_openssl_locks = CRYPTO_num_locks();
     if ((openssl_locks = malloc(num_openssl_locks * sizeof(*openssl_locks))) == NULL) {
         r = errno;
-        goto fail4;
+        goto fail5;
     }
     for (nlocks = 0; nlocks < num_openssl_locks; nlocks++) {
         if ((r = pthread_mutex_init(&openssl_locks[nlocks], NULL)) != 0)
-            goto fail5;
+            goto fail6;
     }
     CRYPTO_set_locking_callback(http_io_openssl_locker);
     CRYPTO_set_id_callback(http_io_openssl_ider);
     if ((priv->hmac = hmac_engine_create()) == NULL) {
         r = errno;
-        goto fail5;
+        goto fail6;
     }
 
     // Avoid GCC unused-function warnings
@@ -482,14 +485,14 @@ http_io_create(struct http_io_conf *config)
         if ((priv->cipher = EVP_get_cipherbyname(config->encryption)) == NULL) {
             (*config->log)(LOG_ERR, "unknown encryption cipher \"%s\"", config->encryption);
             r = EINVAL;
-            goto fail6;
+            goto fail7;
         }
         cipher_key_len = EVP_CIPHER_key_length(priv->cipher);
         priv->keylen = config->key_length > 0 ? config->key_length : cipher_key_len;
         if (priv->keylen < cipher_key_len || priv->keylen > sizeof(priv->key)) {
             (*config->log)(LOG_ERR, "key length %u for cipher \"%s\" is out of range", priv->keylen, config->encryption);
             r = EINVAL;
-            goto fail6;
+            goto fail7;
         }
 
         // Sanity check cipher is a block cipher
@@ -499,7 +502,7 @@ http_io_create(struct http_io_conf *config)
             (*config->log)(LOG_ERR, "invalid cipher \"%s\" (block size %u, IV length %u); only block ciphers are supported",
               config->encryption, cipher_block_size, cipher_iv_length);
             r = EINVAL;
-            goto fail6;
+            goto fail7;
         }
 
         // Hash password to get bulk data encryption key
@@ -508,7 +511,7 @@ http_io_create(struct http_io_conf *config)
           (u_char *)saltbuf, strlen(saltbuf), PBKDF2_ITERATIONS, priv->keylen, priv->key)) != 1) {
             (*config->log)(LOG_ERR, "failed to create encryption key");
             r = EINVAL;
-            goto fail6;
+            goto fail7;
         }
 
         // Hash the bulk encryption key to get the IV encryption key
@@ -516,7 +519,7 @@ http_io_create(struct http_io_conf *config)
           priv->key, priv->keylen, PBKDF2_ITERATIONS, priv->keylen, priv->ivkey)) != 1) {
             (*config->log)(LOG_ERR, "failed to create encryption key");
             r = EINVAL;
-            goto fail6;
+            goto fail7;
         }
 
         // Encryption debug
@@ -537,7 +540,7 @@ http_io_create(struct http_io_conf *config)
 
     // Initialize IAM credentials
     if (config->ec2iam_role != NULL && (r = update_iam_credentials(priv)) != 0)
-        goto fail7;
+        goto fail8;
 
     // Take ownership of non-zero block bitmap
     priv->non_zero = config->nonzero_bitmap;
@@ -546,16 +549,16 @@ http_io_create(struct http_io_conf *config)
     // Done
     return s3b;
 
-fail7:
+fail8:
     while ((holder = LIST_FIRST(&priv->curls)) != NULL) {
         curl_easy_cleanup(holder->curl);
         LIST_REMOVE(holder, link);
         free(holder);
     }
     curl_global_cleanup();
-fail6:
+fail7:
     hmac_engine_free(priv->hmac);
-fail5:
+fail6:
     CRYPTO_set_locking_callback(NULL);
     CRYPTO_set_id_callback(NULL);
     while (nlocks > 0)
@@ -563,6 +566,8 @@ fail5:
     free(openssl_locks);
     openssl_locks = NULL;
     num_openssl_locks = 0;
+fail5:
+    pthread_cond_destroy(&priv->iam_shutdown);
 fail4:
     pthread_cond_destroy(&priv->survey_done);
 fail3:
@@ -604,6 +609,7 @@ http_io_destroy(struct s3backer_store *const s3b)
     curl_global_cleanup();
 
     // Free structures
+    pthread_cond_destroy(&priv->iam_shutdown);
     pthread_cond_destroy(&priv->survey_done);
     pthread_mutex_destroy(&priv->mutex);
     bitmap_free(&priv->non_zero);
@@ -628,10 +634,8 @@ http_io_shutdown(struct s3backer_store *const s3b)
     if (priv->iam_thread_alive) {
 
         // Make IAM thread stop
-        priv->iam_thread_shutdown = 1;
-        if ((r = pthread_cancel(priv->iam_thread)) != 0)
-            (*config->log)(LOG_ERR, "pthread_cancel: %s", strerror(r));
         priv->iam_thread_alive = 0;
+        pthread_cond_signal(&priv->iam_shutdown);
 
         // Reap IAM thread
         CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
@@ -1491,21 +1495,40 @@ static void *
 update_iam_credentials_main(void *arg)
 {
     struct http_io_private *const priv = arg;
+    struct http_io_conf *const config = priv->config;
+    struct timespec wake_time;
+    struct timeval now;
+    int r;
 
-    while (!priv->iam_thread_shutdown) {
+    // Lock mutex
+    pthread_mutex_lock(&priv->mutex);
 
-        // Sleep for five minutes, or until woken up by pthread_cancel()
-        sleep(300);
+    // Loop
+    while (priv->iam_thread_alive) {
 
-        // Shutting down?
-        if (priv->iam_thread_shutdown)
+        // Calculate 5 minutes in the future
+        gettimeofday(&now, NULL);
+        wake_time.tv_sec = now.tv_sec + 300;
+        wake_time.tv_nsec = now.tv_usec * 1000;
+
+        // Sleep until timeout or wakeup from http_io_shutdown(); we loop here to handle spurious wakeups
+        while ((r = pthread_cond_timedwait(&priv->iam_shutdown, &priv->mutex, &wake_time)) == 0) {
+            if (!priv->iam_thread_alive)
+                break;
+        }
+        if (r != ETIMEDOUT) {
+            (*config->log)(LOG_ERR, "IAM thread error (exiting): pthread_cond_timedwait(): %s", strerror(r));
             break;
+        }
 
-        // Attempt to update credentials
+        // Attempt to update credentials (with mutex released)
+        CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
         update_iam_credentials(priv);
+        pthread_mutex_lock(&priv->mutex);
     }
 
     // Done
+    CHECK_RETURN(pthread_mutex_unlock(&priv->mutex));
     return NULL;
 }
 
