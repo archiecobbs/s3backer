@@ -147,7 +147,7 @@ static int s3b_dcache_read_entry(struct s3b_dcache *priv, u_int dslot, struct di
 #endif
 static int s3b_dcache_create_file(struct s3b_dcache *priv, int *fdp, const char *filename, u_int max_blocks,
             struct file_header *headerp);
-static int s3b_dcache_resize_file(struct s3b_dcache *priv, const struct file_header *header);
+static int s3b_dcache_resize_file(struct s3b_dcache *priv, const struct file_header *header, int include_dirty);
 static int s3b_dcache_init_free_list(struct s3b_dcache *priv, s3b_dcache_visit_t *visitor, void *arg, u_int include_dirty);
 static int s3b_dcache_push(struct s3b_dcache *priv, u_int dslot);
 static void s3b_dcache_pop(struct s3b_dcache *priv, u_int *dslotp);
@@ -303,10 +303,10 @@ retry:
 
     // Check number of blocks, shrinking or expanding if necessary
     if (header.max_blocks != priv->max_blocks) {
-        (*priv->log)(LOG_NOTICE, "cache file \"%s\" was created with capacity %u != %u blocks, automatically %s",
+        (*priv->log)(LOG_NOTICE, "cache file \"%s\" was created with capacity %u != %u blocks, automatically %s (%s dirty blocks)",
           priv->filename, header.max_blocks, priv->max_blocks, header.max_blocks < priv->max_blocks ?
-           "expanding" : "shrinking");
-        if ((r = s3b_dcache_resize_file(priv, &header)) != 0)
+          "expanding" : "shrinking", include_dirty ? "preserving" : "discarding");
+        if ((r = s3b_dcache_resize_file(priv, &header, include_dirty)) != 0)
             goto fail3;
         (*priv->log)(LOG_INFO, "successfully resized cache file \"%s\" from %u to %u blocks",
           priv->filename, header.max_blocks, priv->max_blocks);
@@ -842,19 +842,18 @@ s3b_dcache_write_entry(struct s3b_dcache *priv, u_int dslot, const struct dir_en
  * and the cache file must be re-opened.
  */
 static int
-s3b_dcache_resize_file(struct s3b_dcache *priv, const struct file_header *old_header)
+s3b_dcache_resize_file(struct s3b_dcache *priv, const struct file_header *old_header, int include_dirty)
 {
     const u_int old_max_blocks = old_header->max_blocks;
     const u_int new_max_blocks = priv->max_blocks;
     struct file_header new_header;
     off_t old_data_base;
     off_t new_data_base;
-    u_int base_old_dslot;
     u_int new_dslot = 0;
-    u_int num_entries;
     u_char *block_buf = NULL;
     char *tempfile = NULL;
     int new_fd = -1;
+    int pass;
     int r;
 
     // Create new temporary cache file
@@ -877,62 +876,88 @@ s3b_dcache_resize_file(struct s3b_dcache *priv, const struct file_header *old_he
     // Copy non-empty cache entries from old file to new file
     old_data_base = ROUNDUP2(DIR_OFFSET(old_header->flags, old_max_blocks), old_header->data_align);
     new_data_base = ROUNDUP2(DIR_OFFSET(new_header.flags, new_max_blocks), new_header.data_align);
-    for (base_old_dslot = 0; base_old_dslot < old_max_blocks; base_old_dslot += num_entries) {
-        char buffer[DIRECTORY_READ_CHUNK * DIR_ENTSIZE(old_header->flags)];
-        int i;
 
-        // Read in the next chunk of old directory entries
-        num_entries = old_max_blocks - base_old_dslot;
-        if (num_entries > DIRECTORY_READ_CHUNK)
-            num_entries = DIRECTORY_READ_CHUNK;
-        if ((r = s3b_dcache_read(priv, DIR_OFFSET(old_header->flags, base_old_dslot),
-          buffer, num_entries * DIR_ENTSIZE(old_header->flags))) != 0) {
-            (*priv->log)(LOG_ERR, "error reading cache file \"%s\" directory: %s", priv->filename, strerror(r));
-            goto fail;
-        }
+    // We make two passes: in the first pass we copy dirty blocks (if needed), in the second we copy clean blocks.
+    // This way, if we run out of room, if we're already in pass 2 then we can declare success anyway.
+    for (pass = include_dirty ? 1 : 2; pass <= 2; pass++) {
+        u_int base_old_dslot;
+        u_int num_entries;
+        u_int num_copied = 0;
 
-        // For each dslot: if not free, copy it to the next slot in the new file
-        for (i = 0; i < num_entries; i++) {
-            const u_int old_dslot = base_old_dslot + i;
-            struct dir_entry entry;
-            off_t old_data;
-            off_t new_data;
+        for (base_old_dslot = 0; base_old_dslot < old_max_blocks; base_old_dslot += num_entries) {
+            char buffer[DIRECTORY_READ_CHUNK * DIR_ENTSIZE(old_header->flags)];
+            int i;
 
-            // Read old entry
-            memset(&entry, 0, sizeof(entry));
-            memcpy(&entry, buffer + i * DIR_ENTSIZE(old_header->flags), DIR_ENTSIZE(old_header->flags));
-
-            // Is this entry non-empty?
-            if (memcmp(&entry, &zero_entry, sizeof(entry)) == 0)
-                continue;
-
-            // Any more space?
-            if (new_dslot == new_max_blocks) {
-                (*priv->log)(LOG_INFO, "cache file \"%s\" contains more than %u blocks; some will be discarded",
-                  priv->filename, new_max_blocks);
-                goto done;
+            // Read in the next chunk of old directory entries
+            num_entries = old_max_blocks - base_old_dslot;
+            if (num_entries > DIRECTORY_READ_CHUNK)
+                num_entries = DIRECTORY_READ_CHUNK;
+            if ((r = s3b_dcache_read(priv, DIR_OFFSET(old_header->flags, base_old_dslot),
+              buffer, num_entries * DIR_ENTSIZE(old_header->flags))) != 0) {
+                (*priv->log)(LOG_ERR, "error reading cache file \"%s\" directory: %s", priv->filename, strerror(r));
+                goto fail;
             }
 
-            // Copy the directory entry
-            assert(DIR_ENTSIZE(new_header.flags) == sizeof(entry));
-            if ((r = s3b_dcache_write2(priv, new_fd, tempfile,
-              DIR_OFFSET(new_header.flags, new_dslot), &entry, sizeof(entry))) != 0)
-                goto fail;
+            // For each dslot: if not free, copy it to the next slot in the new file
+            for (i = 0; i < num_entries; i++) {
+                const u_int old_dslot = base_old_dslot + i;
+                struct dir_entry entry;
+                off_t old_data;
+                off_t new_data;
+                int entry_pass;
 
-            // Copy the data block
-            old_data = old_data_base + (off_t)old_dslot * priv->block_size;
-            new_data = new_data_base + (off_t)new_dslot * priv->block_size;
-            if ((r = s3b_dcache_read(priv, old_data, block_buf, priv->block_size)) != 0)
-                goto fail;
-            if ((r = s3b_dcache_write2(priv, new_fd, tempfile, new_data, block_buf, priv->block_size)) != 0)
-                goto fail;
+                // Read old entry
+                memset(&entry, 0, sizeof(entry));
+                memcpy(&entry, buffer + i * DIR_ENTSIZE(old_header->flags), DIR_ENTSIZE(old_header->flags));
 
-            // Advance to the next slot
-            new_dslot++;
+                // Is this entry non-empty?
+                if (memcmp(&entry, &zero_entry, sizeof(entry)) == 0)
+                    continue;
+
+                // Should we handle this entry during this pass?
+                entry_pass = (entry.flags & ENTFLG_DIRTY) != 0 ? 1 : 2;
+                if (entry_pass != pass)
+                    continue;
+
+                // Any more space?
+                if (new_dslot == new_max_blocks) {
+                    if (pass == 1) {
+                        (*priv->log)(LOG_ERR, "cache file \"%s\" contains more than %u dirty blocks; not enough room in new file",
+                          priv->filename, new_max_blocks);
+                        r = ENOSPC;
+                        goto fail;
+                    }
+                    (*priv->log)(LOG_INFO, "cache file \"%s\" contains more than %u blocks; some will be discarded",
+                      priv->filename, new_max_blocks);
+                    goto end_pass;
+                }
+
+                // Copy the directory entry
+                assert(DIR_ENTSIZE(new_header.flags) == sizeof(entry));
+                if ((r = s3b_dcache_write2(priv, new_fd, tempfile,
+                  DIR_OFFSET(new_header.flags, new_dslot), &entry, sizeof(entry))) != 0)
+                    goto fail;
+
+                // Copy the data block
+                old_data = old_data_base + (off_t)old_dslot * priv->block_size;
+                new_data = new_data_base + (off_t)new_dslot * priv->block_size;
+                if ((r = s3b_dcache_read(priv, old_data, block_buf, priv->block_size)) != 0)
+                    goto fail;
+                if ((r = s3b_dcache_write2(priv, new_fd, tempfile, new_data, block_buf, priv->block_size)) != 0)
+                    goto fail;
+
+                // Advance to the next slot
+                new_dslot++;
+                num_copied++;
+            }
         }
+
+end_pass:
+        // Done with this pass
+        (*priv->log)(LOG_INFO, "copied %u %s blocks from cache file \"%s\"",
+          num_copied, pass == 1 ? "dirty" : "clean", priv->filename);
     }
 
-done:
     // Copy mount token (if any)
     if (old_header->mount_token != 0) {
         if ((r = s3b_dcache_set_mount_token(priv, NULL, old_header->mount_token)) != 0)
