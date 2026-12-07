@@ -51,7 +51,7 @@ typedef int s3b_dcache_visit_t(void *arg, s3b_block_t dslot, s3b_block_t block_n
 
 // dcache.c
 extern int s3b_dcache_open(struct s3b_dcache **dcachep,
-  struct block_cache_conf *config, s3b_dcache_visit_t *visitor, void *arg, u_int visit_dirty);
+  struct block_cache_conf *config, s3b_dcache_visit_t *visitor, void *arg, u_int include_dirty);
 extern void s3b_dcache_close(struct s3b_dcache *dcache);
 extern u_int s3b_dcache_size(struct s3b_dcache *dcache);
 extern int s3b_dcache_alloc_block(struct s3b_dcache *priv, u_int *dslotp);
