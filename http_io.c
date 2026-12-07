@@ -2382,8 +2382,8 @@ http_io_perform_io(struct http_io_private *priv, struct http_io *io, http_io_cur
     struct timespec delay;
     CURLcode curl_code;
     int last_error = EIO;
-    u_int retry_pause = 0;
-    u_int total_pause;
+    uint64_t retry_pause = 0;
+    uint64_t total_pause;
     long http_code;
     int may_cache;
     curl_off_t clen;
