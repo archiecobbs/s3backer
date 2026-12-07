@@ -888,6 +888,7 @@ done:
 static int
 http_io_xml_prepper(struct http_io_private *const priv, CURL *curl, struct http_io *io)
 {
+    // Initialize I/O operations
     memset(&io->bufs, 0, sizeof(io->bufs));
     if (http_io_add_data_and_auth_headers(priv, io) != 0)
         return 0;
@@ -908,6 +909,13 @@ http_io_xml_prepper(struct http_io_private *const priv, CURL *curl, struct http_
       || !http_io_curl_setopt_long(priv, curl, CURLOPT_HTTP_CONTENT_DECODING, 1))
         return 0;
     http_io_curl_header_reset(io);
+
+    // Reset XML parser state for new request
+    XML_ParserReset(io->xml, NULL);
+    io->xml_path[0] = '\0';
+    io->xml_text[0] = '\0';
+
+    // Done
     return 1;
 }
 
@@ -2274,7 +2282,7 @@ http_io_xml_io_exec(struct http_io_private *const priv, struct http_io *io, void
     struct http_io_conf *const config = priv->config;
     int r;
 
-    // Reset XML parser state
+    // Initialize XML parser
     XML_ParserReset(io->xml, NULL);
     XML_SetUserData(io->xml, io);
     XML_SetElementHandler(io->xml, http_io_xml_elem_start, end_handler);
