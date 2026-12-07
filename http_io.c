@@ -1634,7 +1634,7 @@ http_io_read_block(struct s3backer_store *const s3b, s3b_block_t block_num, void
         if (*accept_encoding != '\0')
             snvprintf(accept_encoding + strlen(accept_encoding), sizeof(accept_encoding) - strlen(accept_encoding), ", ");
         snvprintf(accept_encoding + strlen(accept_encoding), sizeof(accept_encoding) - strlen(accept_encoding),
-          "%s-%s", CONTENT_ENCODING_ENCRYPT, config->encryption);
+          "%s-%s", CONTENT_ENCODING_ENCRYPT, EVP_CIPHER_name(priv->cipher));
     }
     if (*accept_encoding != '\0')
         http_io_add_header(priv, &io, "%s: %s", ACCEPT_ENCODING_HEADER, accept_encoding);
@@ -1977,7 +1977,7 @@ http_io_write_block(struct s3backer_store *const s3b, s3b_block_t block_num, con
             snvprintf(ebuf + strlen(ebuf), sizeof(ebuf) - strlen(ebuf), "%s", config->compress_alg->name);
         if (encrypted) {
             snvprintf(ebuf + strlen(ebuf), sizeof(ebuf) - strlen(ebuf), "%s%s-%s",
-              compressed ? ", " : "", CONTENT_ENCODING_ENCRYPT, config->encryption);
+              compressed ? ", " : "", CONTENT_ENCODING_ENCRYPT, EVP_CIPHER_name(priv->cipher));
         }
         http_io_add_header(priv, &io, "%s", ebuf);
     }
