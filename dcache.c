@@ -941,6 +941,8 @@ done:
 
     // Close the new file
     if (close(new_fd) == -1) {
+        r = errno;
+        new_fd = -1;
         (*priv->log)(LOG_ERR, "error closing temporary cache file \"%s\": %s", tempfile, strerror(r));
         goto fail;
     }
