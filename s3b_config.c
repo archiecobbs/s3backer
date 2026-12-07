@@ -917,7 +917,7 @@ s3backer_create_store(struct s3b_config *conf)
         store = zero_cache_store;
     }
 
-    // Set mount token and check previous value one last time
+    // Determine what our new mount token should be
     new_mount_token = -1;
     if (!conf->fuse_ops.read_only) {
         if (config.shared_disk_mode)
@@ -929,7 +929,9 @@ s3backer_create_store(struct s3b_config *conf)
             while (new_mount_token <= 0 || new_mount_token == SHARED_DISK_MOUNT_TOKEN);
         }
     }
-    if ((r = (*store->set_mount_token)(store, &old_mount_token, new_mount_token)) != 0) {
+
+    // Check previous mount token for conflict
+    if ((r = (*store->set_mount_token)(store, &old_mount_token, -1)) != 0) {
         (*conf->log)(LOG_ERR, "error reading mount token on %s: %s", conf->description, strerror(r));
         goto fail;
     }
@@ -946,11 +948,17 @@ s3backer_create_store(struct s3b_config *conf)
             goto fail;
         }
     }
+
+    // If we're asserting a new mount token, update it now
     if (new_mount_token != -1 && !shared_token_already_set) {
         if (new_mount_token == SHARED_DISK_MOUNT_TOKEN)
-            (*conf->log)(LOG_INFO, "established new mount token for shared disk mode");
+            (*conf->log)(LOG_INFO, "establishing new mount token for shared disk mode");
         else
-            (*conf->log)(LOG_INFO, "established new mount token 0x%08x", (int)new_mount_token);
+            (*conf->log)(LOG_INFO, "establishing new mount token 0x%08x", (int)new_mount_token);
+        if ((r = (*store->set_mount_token)(store, NULL, new_mount_token)) != 0) {
+            (*conf->log)(LOG_ERR, "error writing new mount token on %s: %s", conf->description, strerror(r));
+            goto fail;
+        }
     }
 
     // Done
