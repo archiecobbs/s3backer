@@ -2629,7 +2629,7 @@ http_io_perform_io(struct http_io_private *priv, struct http_io *io, http_io_cur
         // Retry with exponential backoff up to max total pause limit
         if (total_pause >= config->max_retry_pause)
             break;
-        retry_pause = retry_pause > 0 ? retry_pause * 2 : config->initial_retry_pause;
+        retry_pause = retry_pause > 0 ? retry_pause * 2 : config->initial_retry_pause > 0 ? config->initial_retry_pause : 1;
         if (total_pause + retry_pause > config->max_retry_pause)
             retry_pause = config->max_retry_pause - total_pause;
         delay.tv_sec = retry_pause / 1000;
