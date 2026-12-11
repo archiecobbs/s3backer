@@ -399,7 +399,7 @@ trampoline_to_nbd(int argc, char **argv)
             daemon_err(config, 1, "sigaction");
     }
 
-    // Wait for the first child process to exit or a signal to be recieved, but ignore exit of nbd-client
+    // Wait for the first child process to exit or a signal to be received, but ignore exit of nbd-client
     skip_client_cleanup = 0;
     while (1) {
         int abnormal_exit;
