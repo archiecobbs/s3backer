@@ -54,6 +54,10 @@ struct size_suffix {
 };
 static const struct size_suffix size_suffixes[] = {
     {
+        .suffix=    "",
+        .bits=      0
+    },
+    {
         .suffix=    "k",
         .bits=      10
     },
@@ -113,25 +117,64 @@ static pid_t fork_off(const char *executable, char **argv);
 int
 parse_size_string(const char *s, const char *description, u_int max_bytes, uintmax_t *valp)
 {
-    char suffix[3] = { '\0' };
-    int nconv;
+    const struct size_suffix *ss = NULL;
+    const int max_bits = max_bytes * 8;
+    uintmax_t highest_bit;
+    uintmax_t value;
+    char *digits_end;
+    char buf[48];       // should be large enough for any possible valid value
     int i;
 
-    nconv = sscanf(s, "%ju%2s", valp, suffix);
-    if (nconv >= 2 && *valp != 0) {
-        for (i = 0; i < sizeof(size_suffixes) / sizeof(*size_suffixes); i++) {
-            const struct size_suffix *const ss = &size_suffixes[i];
+    // String should consist of decimal digits + suffix. First, identify where the suffix begins.
+    snprintf(buf, sizeof(buf), "%s", s);
+    for (digits_end = buf; isdigit(*digits_end); digits_end++)
+        ;
+    if (digits_end == buf)      // no digits found
+        goto invalid;
 
-            if (strcasecmp(suffix, ss->suffix) != 0)
-                continue;
-            if (ss->bits >= max_bytes * 8) {
-                warnx("%s value \"%s\" is too big for this build of s3backer", description, s);
-                return -1;
-            }
-            *valp <<= ss->bits;
-            return 0;
+    // Match the suffix
+    for (i = 0; i < sizeof(size_suffixes) / sizeof(*size_suffixes); i++) {
+        const struct size_suffix *const candidate = &size_suffixes[i];
+
+        if (strcasecmp(digits_end, candidate->suffix) == 0) {
+            ss = candidate;
+            break;
         }
     }
+    if (ss == NULL)             // no matching suffix found
+        goto invalid;
+
+    // Parse decimal digits
+    errno = 0;
+    *digits_end = '\0';
+    value = strtoul(buf, &digits_end, 10);
+    if (*digits_end != '\0' || errno != 0) {
+        if (errno == ERANGE)
+            goto toobig;
+        goto invalid;
+    }
+
+    // Check for overflow
+    if (max_bytes < sizeof(uintmax_t) && (value & (~(uintmax_t)0 << max_bits)) != 0)
+        goto toobig;
+
+    // Apply suffix multiplier, one bit at a time to allow for a simple overflow check
+    highest_bit = (uintmax_t)1 << (max_bits - 1);
+    for (i = 0; i < ss->bits; i++) {
+        if ((value & highest_bit) != 0)
+            goto toobig;
+        value <<= 1;
+    }
+
+    // Done
+    *valp = value;
+    return 0;
+
+toobig:
+    warnx("%s value \"%s\" is too big for this build of s3backer", description, s);
+    return -1;
+
+invalid:
     warnx("invalid %s \"%s\"", description, s);
     return -1;
 }
@@ -145,7 +188,7 @@ unparse_size_string(char *buf, int bmax, uintmax_t value)
         snvprintf(buf, bmax, "0");
         return;
     }
-    for (i = sizeof(size_suffixes) / sizeof(*size_suffixes); i-- > 0; ) {
+    for (i = sizeof(size_suffixes) / sizeof(*size_suffixes); --i > 0; ) {
         const struct size_suffix *const ss = &size_suffixes[i];
         uintmax_t unit;
 
@@ -165,7 +208,7 @@ describe_size(char *buf, int bmax, uintmax_t value)
 {
     int i;
 
-    for (i = sizeof(size_suffixes) / sizeof(*size_suffixes); i-- > 0; ) {
+    for (i = sizeof(size_suffixes) / sizeof(*size_suffixes); --i > 0; ) {
         const struct size_suffix *const ss = &size_suffixes[i];
         uintmax_t unit;
 
