@@ -6,6 +6,7 @@ Version Next
     - Perform read-ahead in parallel when possible (#248)
     - Flush dirty block early to make space if needed (#250)
     - Flush dirty writes in parallel when possible (#249)
+    - Run Gemini audit and address the many reported bugs
     - Add "--ipTOS" flag (#251)
 
 Version 2.1.6 released August 22, 2025
