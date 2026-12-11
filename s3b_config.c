@@ -1730,12 +1730,12 @@ validate_config(int parse_only)
 
     // Parse block and file sizes
     if (config.block_size_str != NULL) {
-        if (parse_size_string(config.block_size_str, "block size", sizeof(u_int), &value) == -1)
+        if (parse_size_string(config.block_size_str, "block size", sizeof(config.block_size), &value) == -1)
             return -1;
         config.block_size = value;
     }
     if (config.file_size_str != NULL) {
-        if (parse_size_string(config.file_size_str, "file size", sizeof(uintmax_t), &value) == -1)
+        if (parse_size_string(config.file_size_str, "file size", sizeof(config.file_size), &value) == -1)
             return -1;
         config.file_size = value;
     }
@@ -1746,7 +1746,7 @@ validate_config(int parse_only)
 
         snprintf(speed_desc, sizeof(speed_desc), "max %s speed", upload_download_names[i]);
         if (config.max_speed_str[i] != NULL) {
-            if (parse_size_string(config.max_speed_str[i], speed_desc, sizeof(uintmax_t), &value) == -1)
+            if (parse_size_string(config.max_speed_str[i], speed_desc, sizeof(config.http_io.max_speed[i]), &value) == -1)
                 return -1;
             if ((curl_off_t)(value / 8) != (value / 8)) {
                 warnx("%s \"%s\" is too big", speed_desc, config.max_speed_str[i]);
